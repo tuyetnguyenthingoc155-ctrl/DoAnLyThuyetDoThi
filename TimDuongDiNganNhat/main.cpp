@@ -1,3 +1,7 @@
+#pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "Shell32.lib")
+#include <iomanip>
+#include <cstdlib>
 #include <vector>
 #include <unordered_map>
 #include <cmath>
@@ -10,8 +14,6 @@
 #include <winhttp.h>
 #include <cctype>
 #include <cstdio>
-
-#pragma comment(lib, "winhttp.lib")
 
 using namespace std;
 
@@ -212,6 +214,22 @@ double tinhKhoangCach(
     return R * c;
 }
 
+// Loc chi giu lai cac loai duong danh cho phuong tien giao thong hop le
+bool laDuongGiaoThongHopLe(const string& loaiDuong)
+{
+    return (
+        loaiDuong == "motorway" || loaiDuong == "motorway_link" ||
+        loaiDuong == "trunk" || loaiDuong == "trunk_link" ||
+        loaiDuong == "primary" || loaiDuong == "primary_link" ||
+        loaiDuong == "secondary" || loaiDuong == "secondary_link" ||
+        loaiDuong == "tertiary" || loaiDuong == "tertiary_link" ||
+        loaiDuong == "unclassified" ||
+        loaiDuong == "residential" ||
+        loaiDuong == "living_street" ||
+        loaiDuong == "service"
+        );
+}
+
 
 void docVaTaoCanhOSM(
     Graph& g,
@@ -231,6 +249,7 @@ void docVaTaoCanhOSM(
 
     string loaiDuong;
     string chieuDuong;
+    string tenDuong;
 
     bool dangDocWay = false;
 
@@ -245,6 +264,7 @@ void docVaTaoCanhOSM(
             danhSachNode.clear();
             loaiDuong = "";
             chieuDuong = "";
+            tenDuong = "";
         }
         else if (dangDocWay)
         {
@@ -268,12 +288,15 @@ void docVaTaoCanhOSM(
 
                 if (k == "oneway")
                     chieuDuong = v;
+
+                if (k == "name")
+                    tenDuong = v;
             }
 
             // Ket thuc Way
             if (line.find("</way>") != string::npos)
             {
-                if (loaiDuong != "")
+                if (laDuongGiaoThongHopLe(loaiDuong))
                 {
                     bool motChieu = (chieuDuong == "yes" ||
                         chieuDuong == "1" ||
@@ -309,15 +332,15 @@ void docVaTaoCanhOSM(
                             lat2, lon2
                         );
 
-                        // Tao canh
+                        // Tao canh kem ten duong
                         if (chieuDuong == "-1")
                         {
                             // Duong mot chieu nguoc
-                            g.addEdge(v, u, khoangCach, true);
+                            g.addEdge(v, u, khoangCach, true, tenDuong);
                         }
                         else
                         {
-                            g.addEdge(u, v, khoangCach, motChieu);
+                            g.addEdge(u, v, khoangCach, motChieu, tenDuong);
                         }
 
                         soCanh++;
@@ -363,21 +386,38 @@ string maHoaURL(string text)
 
 string layGiaTriJSON(string json, string ten)
 {
-    string key = "\"" + ten + "\":\"";
+    string key = "\"" + ten + "\"";
+    size_t pos = json.find(key);
 
-    size_t start = json.find(key);
-
-    if (start == string::npos)
+    if (pos == string::npos)
         return "";
 
-    start += key.length();
+    pos = json.find(":", pos + key.length());
+    if (pos == string::npos)
+        return "";
+    pos++;
 
-    size_t end = json.find("\"", start);
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t'))
+        pos++;
 
-    if (end == string::npos)
+    if (pos >= json.size())
         return "";
 
-    return json.substr(start, end - start);
+    if (json[pos] == '\"')
+    {
+        pos++;
+        size_t end = json.find("\"", pos);
+        if (end == string::npos)
+            return "";
+        return json.substr(pos, end - pos);
+    }
+    else
+    {
+        size_t end = json.find_first_of(",}\n\r", pos);
+        if (end == string::npos)
+            return "";
+        return json.substr(pos, end - pos);
+    }
 }
 
 bool timToaDo(string diaChi, double& viDo, double& kinhDo)
@@ -526,170 +566,214 @@ int timNodeGanNhat(
     return nodeGanNhat;
 }
 
+// ==========================================
+// CAC HAM BO SUNG CHO GIAO DIEN, TIM KIEM OSM VA LO TRINH
+// ==========================================
 
-
-int main()
+struct DiaDiemMau
 {
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
+    string ten;
+    double lat;
+    double lon;
+};
 
-    // ==========================================
-    // 1. KHOI TAO VA DOC DU LIEU OSM
-    // ==========================================
+struct DiaDiemOSM
+{
+    string ten;
+    double lat;
+    double lon;
+};
 
-    cout << "===== KHOI TAO DO THI OSM =====" << endl;
-
-    Graph gOSM;
-
-    unordered_map<long long, int> viTriNode;
-
-    docNodeOSM(gOSM, viTriNode);
-    docVaTaoCanhOSM(gOSM, viTriNode);
-
-    cout << "\n===== THONG TIN DO THI OSM =====" << endl;
-
-    cout << "Tong so dinh: "
-        << gOSM.getVertexCount() << endl;
-
-    cout << "Tong so cung: "
-        << gOSM.getArcCount() << endl;
-
-    // ==========================================
-    // 2. KIEM TRA DO THI OSM
-    // ==========================================
-
-    int dinhCoKetNoi = -1;
-
-    for (int i = 0; i < gOSM.getVertexCount(); i++)
+string chuyenChuThuong(const string& s)
+{
+    string res = s;
+    for (size_t i = 0; i < res.size(); i++)
     {
-        if (gOSM.getDegree(i) > 0)
+        res[i] = (char)tolower((unsigned char)res[i]);
+    }
+    return res;
+}
+
+// Tim cac dia diem (node co gan tag name) ngay trong file Data/ban_do.osm
+vector<DiaDiemOSM> timDiaDiemTheoTuKhoaOSM(const string& tuKhoa)
+{
+    vector<DiaDiemOSM> ketQua;
+    ifstream file("Data/ban_do.osm");
+    if (!file.is_open())
+        return ketQua;
+
+    string line;
+    string tenHienTai = "";
+    double latNode = 0.0;
+    double lonNode = 0.0;
+    bool dangDocNode = false;
+
+    string kwLower = chuyenChuThuong(tuKhoa);
+
+    while (getline(file, line))
+    {
+        if (line.find("<node ") != string::npos)
         {
-            dinhCoKetNoi = i;
-            break;
+            tenHienTai = "";
+            string sLat = layThuocTinh(line, "lat");
+            string sLon = layThuocTinh(line, "lon");
+            if (sLat != "" && sLon != "")
+            {
+                latNode = stod(sLat);
+                lonNode = stod(sLon);
+            }
+
+            if (line.find("/>") != string::npos)
+            {
+                dangDocNode = false;
+            }
+            else
+            {
+                dangDocNode = true;
+            }
+        }
+        else if (dangDocNode)
+        {
+            if (line.find("<tag ") != string::npos)
+            {
+                if (layThuocTinh(line, "k") == "name")
+                    tenHienTai = layThuocTinh(line, "v");
+            }
+            else if (line.find("</node>") != string::npos)
+            {
+                if (tenHienTai != "")
+                {
+                    string tenLower = chuyenChuThuong(tenHienTai);
+                    if (tenLower.find(kwLower) != string::npos)
+                    {
+                        ketQua.push_back({ tenHienTai, latNode, lonNode });
+                        if (ketQua.size() >= 15)
+                            break;
+                    }
+                }
+                dangDocNode = false;
+            }
         }
     }
 
-    if (dinhCoKetNoi != -1)
-    {
-        cout << "\nDinh co ket noi dau tien: "
-            << dinhCoKetNoi << endl;
-
-        cout << "So dinh di den duoc tu dinh nay: "
-            << gOSM.getReachableVertexCount(dinhCoKetNoi)
-            << endl;
-    }
-    else
-    {
-        cout << "Do thi khong co cung nao!" << endl;
-    }
-
-    cout << "So dinh trong thanh phan lien thong lon nhat: "
-        << gOSM.getLargestConnectedComponent() << endl;
-
-    // ==========================================
-    // 3. HIEN THI THONG TIN DUONG OSM
-    // ==========================================
-
-    docWayOSM();
-
-    ifstream file("Data/ban_do.osm");
-
-    if (!file.is_open())
-    {
-        cout << "KHONG MO DUOC FILE OSM!" << endl;
-        return 0;
-    }
-
-    cout << "MO FILE OSM THANH CONG!" << endl;
     file.close();
+    return ketQua;
+}
 
-    // ==========================================
-    // 4. NHAP DIA CHI XUAT PHAT VA DIA CHI DICH
-    // ==========================================
+// Hien thi lo trinh chi tiet theo tung ten duong va do dai chang
+void hienThiLoTrinhChiTiet(const Graph& g, const ShortestPathResult& kq)
+{
+    if (!kq.found || kq.path.size() < 2)
+        return;
 
-    string diaChiXuatPhat;
-    string diaChiDich;
+    cout << "\n===== LO TRINH CHI TIET THEO TEN DUONG =====\n";
 
-    double latXuatPhat, lonXuatPhat;
-    double latDich, lonDich;
+    string duongHienTai = "";
+    double quangDuongChang = 0.0;
+    int buoc = 1;
 
-    cout << "\n===== NHAP DIA CHI =====" << endl;
-
-    cout << "Nhap dia chi xuat phat: ";
-    getline(cin, diaChiXuatPhat);
-
-    cout << "Nhap dia chi dich: ";
-    getline(cin, diaChiDich);
-
-    // ==========================================
-    // 5. TIM TOA DO GPS BANG NOMINATIM
-    // ==========================================
-
-    cout << "\n===== TIM TOA DO DIA CHI =====" << endl;
-
-    if (!timToaDo(diaChiXuatPhat, latXuatPhat, lonXuatPhat))
+    for (size_t i = 0; i + 1 < kq.path.size(); i++)
     {
-        cout << "Khong tim thay dia chi xuat phat!" << endl;
-        return 0;
+        int u = kq.path[i];
+        int v = kq.path[i + 1];
+
+        double doan = tinhKhoangCach(
+            g.getLatitude(u), g.getLongitude(u),
+            g.getLatitude(v), g.getLongitude(v)
+        );
+
+        string tenEdge = g.getEdgeStreetName(u, v);
+        if (tenEdge.empty())
+            tenEdge = "Duong chua ro ten";
+
+        if (i == 0)
+        {
+            duongHienTai = tenEdge;
+            quangDuongChang = doan;
+        }
+        else if (tenEdge == duongHienTai)
+        {
+            quangDuongChang += doan;
+        }
+        else
+        {
+            cout << buoc++ << ". Di theo " << duongHienTai << " - ";
+            if (quangDuongChang >= 1000.0)
+                cout << fixed << setprecision(2) << (quangDuongChang / 1000.0) << " km\n";
+            else
+                cout << fixed << setprecision(0) << quangDuongChang << " m\n";
+
+            duongHienTai = tenEdge;
+            quangDuongChang = doan;
+        }
     }
 
-    cout << "Da tim thay toa do xuat phat!" << endl;
-    cout << "Vi do: " << latXuatPhat << endl;
-    cout << "Kinh do: " << lonXuatPhat << endl;
+    cout << buoc << ". Di theo " << duongHienTai << " - ";
+    if (quangDuongChang >= 1000.0)
+        cout << fixed << setprecision(2) << (quangDuongChang / 1000.0) << " km\n";
+    else
+        cout << fixed << setprecision(0) << quangDuongChang << " m\n";
 
-    // Cho it nhat 1 giay truoc khi gui yeu cau tiep theo
-    Sleep(1100);
+    // Uoc tinh thoi gian di chuyen (van toc trung binh 30 km/h ~ 8.33 m/s)
+    double thoiGianPhut = (kq.distance / 1000.0) / 30.0 * 60.0;
+    cout << "Thoi gian di chuyen uoc tinh (30 km/h): ~"
+        << fixed << setprecision(1) << thoiGianPhut << " phut\n";
+}
 
-    if (!timToaDo(diaChiDich, latDich, lonDich))
+string nhapChuoiKhongRong(const string& loiNhac)
+{
+    string s = "";
+    while (true)
     {
-        cout << "Khong tim thay dia chi dich!" << endl;
-        return 0;
+        cout << loiNhac;
+        getline(cin, s);
+        size_t dau = s.find_first_not_of(" \t\r\n");
+        if (dau == string::npos)
+        {
+            cout << "Khong duoc de trong! Vui long nhap lai.\n";
+            continue;
+        }
+        size_t cuoi = s.find_last_not_of(" \t\r\n");
+        return s.substr(dau, cuoi - dau + 1);
     }
+}
 
-    cout << "\nDa tim thay toa do dich!" << endl;
-    cout << "Vi do: " << latDich << endl;
-    cout << "Kinh do: " << lonDich << endl;
-
-    // ==========================================
-    // 6. TIM NODE OSM GAN NHAT
-    // ==========================================
-
-    double kcXuatPhat, kcDich;
-
-    int nodeXuatPhat = timNodeGanNhat(
-        gOSM,
-        latXuatPhat,
-        lonXuatPhat,
-        kcXuatPhat
-    );
-
-    int nodeDich = timNodeGanNhat(
-        gOSM,
-        latDich,
-        lonDich,
-        kcDich
-    );
-
-    if (nodeXuatPhat == -1 || nodeDich == -1)
+int nhapSoNguyen(const string& loiNhac)
+{
+    int x;
+    while (true)
     {
-        cout << "Khong tim thay node OSM phu hop!" << endl;
-        return 0;
+        cout << loiNhac;
+        if (cin >> x)
+        {
+            cin.ignore(10000, '\n');
+            return x;
+        }
+        cout << "Gia tri khong hop le! Vui long nhap so.\n";
+        cin.clear();
+        cin.ignore(10000, '\n');
     }
+}
 
-    cout << "\n===== KET QUA TIM NODE =====" << endl;
+double nhapSoThuc(const string& loiNhac)
+{
+    double x;
+    while (true)
+    {
+        cout << loiNhac;
+        if (cin >> x)
+        {
+            cin.ignore(10000, '\n');
+            return x;
+        }
+        cout << "Toa do khong hop le! Vui long nhap so thuc.\n";
+        cin.clear();
+        cin.ignore(10000, '\n');
+    }
+}
 
-    cout << "Node xuat phat: " << nodeXuatPhat << endl;
-    cout << "Khoang cach den node: "
-        << kcXuatPhat << " met" << endl;
-
-    cout << "Node dich: " << nodeDich << endl;
-    cout << "Khoang cach den node: "
-        << kcDich << " met" << endl;
-
-    // ==========================================
-    // 7. TAO DO THI MO PHONG DE KIEM THU DIJKSTRA
-    // ==========================================
-
+void kiemThuDoThiMau()
+{
     Graph g;
 
     g.addVertex(0, "Nha");
@@ -741,10 +825,7 @@ int main()
         cout << "\nKhong tim thay duong di!" << endl;
     }
 
-    // ==========================================
-    // 8. KIEM THU DUONG MOT CHIEU
-    // ==========================================
-
+    // Kiem thu duong mot chieu
     cout << "\n===== KIEM THU DUONG MOT CHIEU =====" << endl;
 
     Graph testGraph;
@@ -785,9 +866,58 @@ int main()
         cout << "B den A: Khong tim thay duong di" << endl;
     }
 
-    // ==========================================
-// TIM DUONG DI NGAN NHAT TREN DO THI OSM
-// ==========================================
+    // Kiem thu khoang cach Haversine
+    double khoangCach = tinhKhoangCach(
+        10.762123, 106.682456,
+        10.762456, 106.682789
+    );
+
+    cout << "\nKhoang cach kiem tra: "
+        << khoangCach << " met" << endl;
+}
+
+void thucHienTimDuong(
+    Graph& gOSM,
+    double latXuatPhat,
+    double lonXuatPhat,
+    double latDich,
+    double lonDich)
+{
+    double kcXuatPhat, kcDich;
+
+    int nodeXuatPhat = timNodeGanNhat(
+        gOSM,
+        latXuatPhat,
+        lonXuatPhat,
+        kcXuatPhat
+    );
+
+    int nodeDich = timNodeGanNhat(
+        gOSM,
+        latDich,
+        lonDich,
+        kcDich
+    );
+
+    if (nodeXuatPhat == -1 || nodeDich == -1)
+    {
+        cout << "Khong tim thay node OSM phu hop!" << endl;
+        return;
+    }
+
+    cout << "\n===== KET QUA TIM NODE =====" << endl;
+
+    cout << "Node xuat phat: " << nodeXuatPhat << endl;
+    cout << "Khoang cach den node: "
+        << kcXuatPhat << " met" << endl;
+    if (kcXuatPhat > 500.0)
+        cout << "[Canh bao] Diem xuat phat cach xa duong trong du lieu ban do (> 500m)!" << endl;
+
+    cout << "Node dich: " << nodeDich << endl;
+    cout << "Khoang cach den node: "
+        << kcDich << " met" << endl;
+    if (kcDich > 500.0)
+        cout << "[Canh bao] Diem dich cach xa duong trong du lieu ban do (> 500m)!" << endl;
 
     cout << "\n===== TIM DUONG DI TREN BAN DO OSM =====" << endl;
 
@@ -809,10 +939,10 @@ int main()
             cout << ", Kinh do = " << gOSM.getLongitude(node);
             cout << endl;
         }
-    }
 
-    if (ketQuaOSM.found)
-    {
+        // Hien thi lo trinh chi tiet theo ten duong
+        hienThiLoTrinhChiTiet(gOSM, ketQuaOSM);
+
         ofstream fileDuongDi("duong_di.txt");
 
         if (fileDuongDi.is_open())
@@ -835,37 +965,660 @@ int main()
         {
             cout << "\nKhong the tao file duong_di.txt\n";
         }
-    }
-    if (ketQuaOSM.found)
-    {
+
         cout << "Tim thay duong di!" << endl;
 
         cout << "So node tren duong di: "
             << ketQuaOSM.path.size() << endl;
 
         cout << "Tong khoang cach: "
-            << ketQuaOSM.distance << " met" << endl;
+            << fixed << setprecision(2) << ketQuaOSM.distance << " met";
+        if (ketQuaOSM.distance >= 1000.0)
+            cout << " (" << fixed << setprecision(2) << ketQuaOSM.distance / 1000.0 << " km)";
+        cout << endl;
+
+        xuatBanDoHTML(gOSM, ketQuaOSM, "ban_do.html");
+
+        // Tu dong mo ban_do.html bang trinh duyet mac dinh
+        ShellExecuteA(NULL, "open", "ban_do.html", NULL, NULL, SW_SHOWNORMAL);
     }
     else
     {
         cout << "Khong tim thay duong di giua hai dia diem!" << endl;
     }
+}
 
-    // ==========================================
-    // 9. KIEM THU KHOANG CACH HAVERSINE
-    // ==========================================
+void hienThiThongKeOSM(const Graph& gOSM)
+{
+    cout << "\n===== THONG TIN DO THI OSM =====" << endl;
 
-    double khoangCach = tinhKhoangCach(
-        10.762123, 106.682456,
-        10.762456, 106.682789
+    cout << "Tong so dinh: "
+        << gOSM.getVertexCount() << endl;
+
+    cout << "Tong so cung: "
+        << gOSM.getArcCount() << endl;
+
+    int dinhCoKetNoi = -1;
+
+    for (int i = 0; i < gOSM.getVertexCount(); i++)
+    {
+        if (gOSM.getDegree(i) > 0)
+        {
+            dinhCoKetNoi = i;
+            break;
+        }
+    }
+
+    if (dinhCoKetNoi != -1)
+    {
+        cout << "Dinh co ket noi dau tien: "
+            << dinhCoKetNoi << endl;
+
+        cout << "So dinh di den duoc tu dinh nay: "
+            << gOSM.getReachableVertexCount(dinhCoKetNoi)
+            << endl;
+    }
+    else
+    {
+        cout << "Do thi khong co cung nao!" << endl;
+    }
+
+    cout << "So dinh trong thanh phan lien thong lon nhat: "
+        << gOSM.getLargestConnectedComponentCached() << endl;
+}
+
+// ==========================================
+// GIAO DIEN WINDOWS - BO SUNG
+// Khong thay doi cac ham xu ly cu
+// ==========================================
+
+#define ID_LAT_DI 101
+#define ID_LON_DI 102
+#define ID_LAT_DEN 103
+#define ID_LON_DEN 104
+#define ID_TIM_DUONG 105
+#define ID_THONG_KE 106
+#define ID_THOAT 107
+
+HWND hLatDi, hLonDi, hLatDen, hLonDen;
+HWND hKetQua;
+
+Graph* pGraphGUI = nullptr;
+
+// Doc so thuc tu o nhap lieu
+bool docSoThucGUI(HWND hEdit, double& giaTri)
+{
+    char buffer[100];
+
+    GetWindowTextA(hEdit, buffer, sizeof(buffer));
+
+    char* end;
+    giaTri = strtod(buffer, &end);
+
+    if (buffer == end)
+        return false;
+
+    while (*end == ' ' || *end == '\t')
+        end++;
+
+    return *end == '\0';
+}
+
+// Xu ly cac nut bam tren giao dien
+LRESULT CALLBACK GiaoDienProc(
+    HWND hwnd,
+    UINT msg,
+    WPARAM wParam,
+    LPARAM lParam)
+{
+    switch (msg)
+    {
+    case WM_CREATE:
+    {
+        CreateWindowA(
+            "STATIC",
+            "CHUONG TRINH TIM DUONG DI NGAN NHAT",
+            WS_CHILD | WS_VISIBLE | SS_CENTER,
+            100, 20, 480, 35,
+            hwnd, NULL, NULL, NULL
+        );
+
+        CreateWindowA(
+            "STATIC", "DIEM XUAT PHAT",
+            WS_CHILD | WS_VISIBLE,
+            40, 85, 180, 25,
+            hwnd, NULL, NULL, NULL
+        );
+
+        CreateWindowA(
+            "STATIC", "Vi do:",
+            WS_CHILD | WS_VISIBLE,
+            40, 120, 70, 25,
+            hwnd, NULL, NULL, NULL
+        );
+
+        hLatDi = CreateWindowA(
+            "EDIT", "10.761183",
+            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+            110, 115, 180, 28,
+            hwnd, (HMENU)ID_LAT_DI, NULL, NULL
+        );
+
+        CreateWindowA(
+            "STATIC", "Kinh do:",
+            WS_CHILD | WS_VISIBLE,
+            320, 120, 70, 25,
+            hwnd, NULL, NULL, NULL
+        );
+
+        hLonDi = CreateWindowA(
+            "EDIT", "106.682475",
+            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+            390, 115, 180, 28,
+            hwnd, (HMENU)ID_LON_DI, NULL, NULL
+        );
+
+        CreateWindowA(
+            "STATIC", "DIEM DEN",
+            WS_CHILD | WS_VISIBLE,
+            40, 175, 180, 25,
+            hwnd, NULL, NULL, NULL
+        );
+
+        CreateWindowA(
+            "STATIC", "Vi do:",
+            WS_CHILD | WS_VISIBLE,
+            40, 210, 70, 25,
+            hwnd, NULL, NULL, NULL
+        );
+
+        hLatDen = CreateWindowA(
+            "EDIT", "10.772461",
+            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+            110, 205, 180, 28,
+            hwnd, (HMENU)ID_LAT_DEN, NULL, NULL
+        );
+
+        CreateWindowA(
+            "STATIC", "Kinh do:",
+            WS_CHILD | WS_VISIBLE,
+            320, 210, 70, 25,
+            hwnd, NULL, NULL, NULL
+        );
+
+        hLonDen = CreateWindowA(
+            "EDIT", "106.698056",
+            WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
+            390, 205, 180, 28,
+            hwnd, (HMENU)ID_LON_DEN, NULL, NULL
+        );
+
+        CreateWindowA(
+            "BUTTON", "TIM DUONG",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            40, 265, 160, 40,
+            hwnd, (HMENU)ID_TIM_DUONG, NULL, NULL
+        );
+
+        CreateWindowA(
+            "BUTTON", "THONG KE DO THI",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            220, 265, 160, 40,
+            hwnd, (HMENU)ID_THONG_KE, NULL, NULL
+        );
+
+        CreateWindowA(
+            "BUTTON", "THOAT",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            400, 265, 160, 40,
+            hwnd, (HMENU)ID_THOAT, NULL, NULL
+        );
+
+        hKetQua = CreateWindowA(
+            "EDIT",
+            "Nhap toa do va nhan TIM DUONG de bat dau.",
+            WS_CHILD | WS_VISIBLE | WS_BORDER |
+            ES_MULTILINE |
+            ES_AUTOVSCROLL |
+            ES_READONLY |
+            WS_VSCROLL,
+            40, 330, 650, 200,
+            hwnd, NULL, NULL, NULL
+        );
+    }
+    case WM_SIZE:
+    {
+        int rong = LOWORD(lParam);
+        int cao = HIWORD(lParam);
+
+        if (hKetQua != NULL)
+        {
+            MoveWindow(
+                hKetQua,
+                40,
+                330,
+                rong - 80,
+                cao - 370,
+                TRUE
+            );
+        }
+
+        return 0;
+    }
+    case WM_COMMAND:
+    {
+        int id = LOWORD(wParam);
+
+        if (id == ID_TIM_DUONG)
+        {
+            double latDi, lonDi, latDen, lonDen;
+
+            if (!docSoThucGUI(hLatDi, latDi) ||
+                !docSoThucGUI(hLonDi, lonDi) ||
+                !docSoThucGUI(hLatDen, latDen) ||
+                !docSoThucGUI(hLonDen, lonDen))
+            {
+                MessageBoxA(
+                    hwnd,
+                    "Vui long nhap day du toa do hop le!",
+                    "Thong bao",
+                    MB_OK | MB_ICONWARNING
+                );
+                return 0;
+            }
+
+            if (latDi < -90 || latDi > 90 ||
+                latDen < -90 || latDen > 90 ||
+                lonDi < -180 || lonDi > 180 ||
+                lonDen < -180 || lonDen > 180)
+            {
+                MessageBoxA(
+                    hwnd,
+                    "Vi do phai nam trong [-90, 90], kinh do trong [-180, 180]!",
+                    "Toa do khong hop le",
+                    MB_OK | MB_ICONWARNING
+                );
+                return 0;
+            }
+
+            double kcDi, kcDen;
+
+            int nodeDi = timNodeGanNhat(
+                *pGraphGUI, latDi, lonDi, kcDi
+            );
+
+            int nodeDen = timNodeGanNhat(
+                *pGraphGUI, latDen, lonDen, kcDen
+            );
+
+            if (nodeDi == -1 || nodeDen == -1)
+            {
+                SetWindowTextA(
+                    hKetQua,
+                    "Khong tim thay node OSM phu hop!"
+                );
+                return 0;
+            }
+
+            ShortestPathResult ketQua =
+                pGraphGUI->dijkstra(nodeDi, nodeDen);
+
+            if (!ketQua.found)
+            {
+                SetWindowTextA(
+                    hKetQua,
+                    "Khong tim thay duong di giua hai dia diem!"
+                );
+                return 0;
+            }
+
+            // Xuat ban do bang ham da co trong Graph.h
+            xuatBanDoHTML(
+                *pGraphGUI,
+                ketQua,
+                "ban_do.html"
+            );
+
+            ShellExecuteA(
+                NULL,
+                "open",
+                "ban_do.html",
+                NULL,
+                NULL,
+                SW_SHOWNORMAL
+            );
+
+            char ketQuaText[1000];
+
+            sprintf_s(
+                ketQuaText,
+                sizeof(ketQuaText),
+                "TIM DUONG THANH CONG!\n\n"
+                "Node xuat phat: %d\n"
+                "Node dich: %d\n"
+                "So node tren lo trinh: %d\n"
+                "Tong khoang cach: %.2f m (%.2f km)\n"
+                "Thoi gian uoc tinh: %.1f phut\n"
+                "Khoang cach tu diem nhap den node gan nhat: %.2f m / %.2f m\n"
+                "Ban do da duoc mo tren trinh duyet.",
+                nodeDi,
+                nodeDen,
+                (int)ketQua.path.size(),
+                ketQua.distance,
+                ketQua.distance / 1000.0,
+                (ketQua.distance / 1000.0) / 30.0 * 60.0,
+                kcDi,
+                kcDen
+            );
+
+            SetWindowTextA(hKetQua, ketQuaText);
+
+            return 0;
+        }
+
+        if (id == ID_THONG_KE)
+        {
+            char thongKe[500];
+
+            sprintf_s(
+                thongKe,
+                sizeof(thongKe),
+                "THONG KE DO THI OSM\n\n"
+                "Tong so dinh: %d\n"
+                "Tong so cung: %d\n"
+                "Thanh phan lien thong lon nhat: %d",
+                pGraphGUI->getVertexCount(),
+                pGraphGUI->getArcCount(),
+                pGraphGUI->getLargestConnectedComponentCached()
+            );
+
+            SetWindowTextA(hKetQua, thongKe);
+
+            return 0;
+        }
+
+        if (id == ID_THOAT)
+        {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+
+        break;
+    }
+
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+// Ham khoi dong giao dien Windows
+void moGiaoDienWindows(Graph& g)
+{
+    pGraphGUI = &g;
+
+    HINSTANCE hInstance = GetModuleHandleA(NULL);
+
+    const char CLASS_NAME[] = "GiaoDienTimDuong";
+
+    WNDCLASSA wc = {};
+
+    wc.lpfnWndProc = GiaoDienProc;
+    wc.hInstance = hInstance;
+    wc.lpszClassName = CLASS_NAME;
+    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+
+    RegisterClassA(&wc);
+
+    HWND hwnd = CreateWindowExA(
+        0,
+        CLASS_NAME,
+        "TIM DUONG DI NGAN NHAT - OPENSTREETMAP",
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        760,
+        620,
+        NULL,
+        NULL,
+        hInstance,
+        NULL
     );
 
-    cout << "\nKhoang cach kiem tra: "
-        << khoangCach << " met" << endl;
+    if (hwnd == NULL)
+    {
+        MessageBoxA(
+            NULL,
+            "Khong the khoi tao giao dien!",
+            "Loi",
+            MB_OK | MB_ICONERROR
+        );
+        return;
+    }
 
-    cout << "\n===== KET THUC CHUONG TRINH =====" << endl;
+    ShowWindow(hwnd, SW_SHOW);
+    UpdateWindow(hwnd);
 
-    return 0;
+    MSG msg = {};
+
+    while (GetMessageA(&msg, NULL, 0, 0) > 0)
+    {
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+
+    pGraphGUI = nullptr;
 }
 
 
+int main()
+{
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+
+    // ==========================================
+    // 1. KHOI TAO VA DOC DU LIEU OSM (1 LAN DUY NHAT)
+    // ==========================================
+
+    cout << "===== KHOI TAO DO THI OSM =====" << endl;
+
+    Graph gOSM;
+
+    unordered_map<long long, int> viTriNode;
+
+    docNodeOSM(gOSM, viTriNode);
+    docVaTaoCanhOSM(gOSM, viTriNode);
+
+    // Tinh va luu san cache thanh phan lien thong lon nhat
+    gOSM.getLargestConnectedComponentCached();
+
+    vector<DiaDiemMau> danhSachMau = {
+        { "Truong DH Su pham TP.HCM (CS1 - 280 An Duong Vuong)", 10.761183, 106.682475 },
+        { "Cho Ben Thanh", 10.772461, 106.698056 },
+        { "Dinh Doc Lap", 10.777005, 106.695534 },
+        { "Nha tho Duc Ba Sai Gon", 10.779785, 106.699018 }
+    };
+
+    // ==========================================
+    // 2. MENU GIAO DIEN CHINH
+    // ==========================================
+
+    int chon = -1;
+    do
+    {
+        cout << "\n==========================================" << endl;
+        cout << "   CHUONG TRINH TIM DUONG DI NGAN NHAT    " << endl;
+        cout << "==========================================" << endl;
+        cout << "1. Tim duong theo dia chi (Nominatim API)" << endl;
+        cout << "2. Tim duong theo toa do GPS (Vi do, Kinh do)" << endl;
+        cout << "3. Chon nhanh tu danh sach dia diem mau" << endl;
+        cout << "4. Tim dia diem theo tu khoa trong file OSM" << endl;
+        cout << "5. Xem thong ke do thi OSM" << endl;
+        cout << "6. Chay kiem thu do thi mau & duong 1 chieu" << endl;
+        cout << "7. Mo giao dien Windows" << endl;
+        cout << "0. Thoat chuong trinh" << endl;
+        cout << "==========================================" << endl;
+
+        chon = nhapSoNguyen("Nhap lua chon cua ban: ");
+
+        if (chon == 1)
+        {
+            cout << "\n===== NHAP DIA CHI =====" << endl;
+            string diaChiXuatPhat = nhapChuoiKhongRong("Nhap dia chi xuat phat: ");
+            string diaChiDich = nhapChuoiKhongRong("Nhap dia chi dich: ");
+
+            double latXuatPhat, lonXuatPhat;
+            double latDich, lonDich;
+
+            cout << "\n===== TIM TOA DO DIA CHI =====" << endl;
+
+            if (!timToaDo(diaChiXuatPhat, latXuatPhat, lonXuatPhat))
+            {
+                cout << "Khong tim thay dia chi xuat phat!" << endl;
+                continue;
+            }
+
+            cout << "Da tim thay toa do xuat phat!" << endl;
+            cout << "Vi do: " << latXuatPhat << endl;
+            cout << "Kinh do: " << lonXuatPhat << endl;
+
+            // Cho it nhat 1 giay truoc khi gui yeu cau tiep theo
+            Sleep(1100);
+
+            if (!timToaDo(diaChiDich, latDich, lonDich))
+            {
+                cout << "Khong tim thay dia chi dich!" << endl;
+                continue;
+            }
+
+            cout << "\nDa tim thay toa do dich!" << endl;
+            cout << "Vi do: " << latDich << endl;
+            cout << "Kinh do: " << lonDich << endl;
+
+            thucHienTimDuong(gOSM, latXuatPhat, lonXuatPhat, latDich, lonDich);
+        }
+        else if (chon == 2)
+        {
+            cout << "\n===== NHAP TOA DO GPS =====" << endl;
+            double latXuatPhat = nhapSoThuc("Nhap vi do xuat phat (lat): ");
+            double lonXuatPhat = nhapSoThuc("Nhap kinh do xuat phat (lon): ");
+            double latDich = nhapSoThuc("Nhap vi do dich (lat): ");
+            double lonDich = nhapSoThuc("Nhap kinh do dich (lon): ");
+
+            if (latXuatPhat < -90.0 || latXuatPhat > 90.0 ||
+                latDich < -90.0 || latDich > 90.0 ||
+                lonXuatPhat < -180.0 || lonXuatPhat > 180.0 ||
+                lonDich < -180.0 || lonDich > 180.0)
+            {
+                cout << "Toa do khong hop le (Vi do trong [-90, 90], Kinh do trong [-180, 180])!" << endl;
+                continue;
+            }
+
+            thucHienTimDuong(gOSM, latXuatPhat, lonXuatPhat, latDich, lonDich);
+        }
+        else if (chon == 3)
+        {
+            cout << "\n===== DANH SACH DIA DIEM MAU =====" << endl;
+            for (int i = 0; i < (int)danhSachMau.size(); i++)
+            {
+                cout << i + 1 << ". " << danhSachMau[i].ten
+                    << " (" << danhSachMau[i].lat << ", " << danhSachMau[i].lon << ")" << endl;
+            }
+
+            int idxDau = nhapSoNguyen("Chon so thu tu diem xuat phat: ");
+            int idxCuoi = nhapSoNguyen("Chon so thu tu diem dich: ");
+
+            if (idxDau < 1 || idxDau >(int)danhSachMau.size() ||
+                idxCuoi < 1 || idxCuoi >(int)danhSachMau.size())
+            {
+                cout << "Lua chon dia diem khong hop le!" << endl;
+                continue;
+            }
+
+            DiaDiemMau d1 = danhSachMau[idxDau - 1];
+            DiaDiemMau d2 = danhSachMau[idxCuoi - 1];
+
+            cout << "\nXuat phat: " << d1.ten << endl;
+            cout << "Dich den: " << d2.ten << endl;
+
+            thucHienTimDuong(gOSM, d1.lat, d1.lon, d2.lat, d2.lon);
+        }
+        else if (chon == 4)
+        {
+            cout << "\n===== TIM DIA DIEM TRONG FILE OSM =====" << endl;
+            string kwDau = nhapChuoiKhongRong("Nhap tu khoa diem xuat phat (vi du: benh vien, cho, truong...): ");
+            vector<DiaDiemOSM> dsDau = timDiaDiemTheoTuKhoaOSM(kwDau);
+
+            if (dsDau.empty())
+            {
+                cout << "Khong tim thay dia diem nao phu hop trong ban_do.osm!" << endl;
+                continue;
+            }
+
+            for (int i = 0; i < (int)dsDau.size(); i++)
+            {
+                cout << i + 1 << ". " << dsDau[i].ten
+                    << " (" << dsDau[i].lat << ", " << dsDau[i].lon << ")" << endl;
+            }
+            int cDau = nhapSoNguyen("Chon so thu tu diem xuat phat: ");
+            if (cDau < 1 || cDau >(int)dsDau.size())
+            {
+                cout << "Lua chon khong hop le!" << endl;
+                continue;
+            }
+
+            string kwCuoi = nhapChuoiKhongRong("Nhap tu khoa diem dich: ");
+            vector<DiaDiemOSM> dsCuoi = timDiaDiemTheoTuKhoaOSM(kwCuoi);
+
+            if (dsCuoi.empty())
+            {
+                cout << "Khong tim thay dia diem nao phu hop trong ban_do.osm!" << endl;
+                continue;
+            }
+
+            for (int i = 0; i < (int)dsCuoi.size(); i++)
+            {
+                cout << i + 1 << ". " << dsCuoi[i].ten
+                    << " (" << dsCuoi[i].lat << ", " << dsCuoi[i].lon << ")" << endl;
+            }
+            int cCuoi = nhapSoNguyen("Chon so thu tu diem dich: ");
+            if (cCuoi < 1 || cCuoi >(int)dsCuoi.size())
+            {
+                cout << "Lua chon khong hop le!" << endl;
+                continue;
+            }
+
+            cout << "\nXuat phat: " << dsDau[cDau - 1].ten << endl;
+            cout << "Dich den: " << dsCuoi[cCuoi - 1].ten << endl;
+
+            thucHienTimDuong(gOSM, dsDau[cDau - 1].lat, dsDau[cDau - 1].lon,
+                dsCuoi[cCuoi - 1].lat, dsCuoi[cCuoi - 1].lon);
+        }
+        else if (chon == 5)
+        {
+            hienThiThongKeOSM(gOSM);
+        }
+        else if (chon == 6)
+        {
+            kiemThuDoThiMau();
+        }
+        else if (chon == 7)
+        {
+            moGiaoDienWindows(gOSM);
+}
+        else if (chon == 0)
+        {
+            cout << "\n===== KET THUC CHUONG TRINH =====" << endl;
+        }
+        else
+        {
+            cout << "Lua chon khong hop le! Vui long chon tu 0 den 7." << endl;
+        }
+
+    } while (chon != 0);
+
+    return 0;
+}
